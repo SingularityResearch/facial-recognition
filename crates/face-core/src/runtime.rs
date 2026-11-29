@@ -277,6 +277,41 @@ fn vc_runtime_beside(library: &Path) -> std::result::Result<(), String> {
     Ok(())
 }
 
+/// How many threads a model's run uses on a phone. A phone's page has MediaPipe's readings, the stream's
+/// pictures and the camera beside the models, and its processor has small cores as well as fast ones: spread
+/// over every core, a model's run takes the cores the page needs and is itself no quicker.
+///
+/// Measured 2026-11-28, each phone's app with a made-up face as its camera, every reading on, the counts
+/// taking turns (checks a second; the stream's frames a second):
+/// - a Pixel 10 Pro XL (8 cores): 1.93 and 20.0 on two threads, 1.81 and 19.8 on three, 1.72 and 19.0 on all;
+/// - an iPhone 12 Pro Max (6 cores): 1.63 and 15.9 on two, 1.40 and 14.1 on three, 1.60 and 13.8 on four,
+///   1.30 and 12.4 on all (0.6 to 1.7 from one window to the next, against 1.55 to 1.7 on two);
+/// - an iPhone 17 Pro Max (6 cores): 4.31 on two, 4.00 on three, 4.17 on four, 4.04 on all, the stream 20.0
+///   on each.
+///
+/// With MediaPipe's readings off, two threads lost nothing on any of them (6.75 against 6.84, 2.78 against
+/// 2.11, 7.47 against 6.98). The models alone, with nothing beside them, are quickest on four to six threads
+/// (65 ms a frame on the Pixel, against 80 on all eight and 106 on two): this count is for the app, not for a
+/// model's own speed. Change it only with that measurement.
+pub const PHONE_THREADS: usize = 2;
+
+/// The thread count that is this system's own, where it has one: a phone's. A phone's own flow: a computer has
+/// none, and its models go on using the processor's cores.
+fn phone_threads() -> Option<usize> {
+    cfg!(any(target_os = "android", target_os = "ios")).then_some(PHONE_THREADS)
+}
+
+/// The threads a model's run uses: the count `FACE_THREADS` names ("all": the runtime's own choice, the
+/// processor's cores, for comparing on a phone); else this system's own count (`own`), where it has one; else
+/// the runtime's own choice.
+fn threads(asked: Option<&str>, own: Option<usize>) -> Option<usize> {
+    match asked.map(str::trim) {
+        Some("all") => None,
+        Some(count) => count.parse::<usize>().ok().filter(|n| *n > 0).or(own),
+        None => own,
+    }
+}
+
 fn env(library: &Path) -> Result<&'static Environment> {
     ENV.get_or_init(|| {
         // One pool of worker threads for every model. Left to itself each model gets a pool of its own, and
@@ -302,10 +337,10 @@ fn env(library: &Path) -> Result<&'static Environment> {
             ort::init()
         };
         let mut pool = ort::environment::GlobalThreadPoolOptions::default();
-        // FACE_THREADS: how many threads a model's run uses (for measuring: a phone's small cores can slow a
-        // run that is spread over all of them). Left out, the runtime takes the processor's cores.
-        if let Some(n) = std::env::var("FACE_THREADS").ok().and_then(|v| v.parse::<usize>().ok()).filter(|n| *n > 0) {
-            pool = pool.with_intra_threads(n).map_err(|e| format!("FACE_THREADS: {e}"))?;
+        // how many threads a model's run uses: a phone's own count, or what FACE_THREADS names (`threads`);
+        // with none named the runtime takes the processor's cores
+        if let Some(n) = threads(std::env::var("FACE_THREADS").ok().as_deref(), phone_threads()) {
+            pool = pool.with_intra_threads(n).map_err(|e| format!("the models' threads ({n}): {e}"))?;
         }
         builder
             .with_name("face")
@@ -895,6 +930,25 @@ mod tests {
 
     fn trial(name: &'static str, outcome: std::result::Result<(f64, f64), &str>) -> Trial {
         Trial { name, outcome: outcome.map_err(str::to_string) }
+    }
+
+    #[test]
+    fn only_a_phone_gives_the_models_a_thread_count_of_its_own() {
+        // a computer names none: the runtime takes the processor's cores, as it always has
+        assert_eq!(threads(None, None), None);
+        // a phone's own count is used when nothing else is said
+        assert_eq!(threads(None, Some(PHONE_THREADS)), Some(PHONE_THREADS));
+        // FACE_THREADS names another count on either; "all" is the runtime's own choice, on a phone too
+        assert_eq!(
+            (threads(Some("4"), None), threads(Some(" 3 "), Some(2)), threads(Some("all"), Some(2))),
+            (Some(4), Some(3), None)
+        );
+        // what isn't a count is not taken
+        for odd in ["", "0", "-1", "two", "2.5"] {
+            assert_eq!((threads(Some(odd), None), threads(Some(odd), Some(2))), (None, Some(2)), "{odd:?}");
+        }
+        // which systems have a count of their own
+        assert_eq!(phone_threads(), cfg!(any(target_os = "android", target_os = "ios")).then_some(PHONE_THREADS));
     }
 
     #[test]

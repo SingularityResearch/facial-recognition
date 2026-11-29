@@ -230,6 +230,32 @@ function costNote(how, more = () => "") {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// The hands on fewer checks. On a phone the hands' model is the heaviest of the three, and the three share one
+// worker there: so the server may say that the hands are read on every `every`-th check only (`info.hands_every`;
+// 1, every check, on a computer), and the checks between carry the last answer: where the hands were then, laid
+// against where the faces are now. What that costs: the fingers shown at a face are up to `every` - 1 checks old.
+// ("A hand on the face" is not this reading: it comes from the body's wrists, on every check.) An answer is
+// carried only to the checks right after it and for HANDS_KEPT_MS at most: after a pause (nobody in view, the
+// hands switched off and on) they are read anew. HANDS_KEPT_MS is a choice, not a measured value.
+// due(): whether this check reads the hands itself (asked once a check, and only when the hands are asked for);
+// keep(points): what a reading gave; last(): the answer to carry.
+export const HANDS_KEPT_MS = 2000;
+export function carried(every, now = () => performance.now()) {
+  const step = Math.min(10, Math.max(1, Math.floor(Number(every)) || 1));
+  let since = 0, kept = null, at = -Infinity;
+  return {
+    every: step,
+    due() {
+      if (step > 1 && kept && since < step - 1 && now() - at <= HANDS_KEPT_MS) { since++; return false; }
+      since = 0;
+      return true;
+    },
+    keep(points) { if (Array.isArray(points)) { kept = points; at = now(); } return points; },
+    last: () => kept || [],
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // MediaPipe itself. `info` is what the server says: {base, cues, pose, hands} (where the runtime and the models
 // are, and which model files it has). Returns what the page uses: which parts there are, where each runs, and
 // fill(res, canvas, want). It runs where it is loaded: in the page, or in a worker beside it (loadBeside), where
@@ -336,6 +362,7 @@ export async function load(info, delegate = info.delegate === "GPU" ? "GPU" : "C
     c.port2.postMessage(0);
   });
 
+  const thin = carried(info.hands_every);
   // The server's answer for one frame, filled with MediaPipe's parts. `canvas`
   // is the frame as it was sent; `want` the request's parameters.
   async function fill(res, canvas, want) {
@@ -350,8 +377,10 @@ export async function load(info, delegate = info.delegate === "GPU" ? "GPU" : "C
     const posed = (pose || body) && info.pose, fingered = fingers && info.hands;
     if (posed) await rest();
     const found = posed ? await poses(canvas) : [];
-    if (fingered) await rest();
-    const handPts = fingered ? await hands(canvas) : [];
+    // (the hands on every check, or where the server says so on every few, the last answer carried between)
+    const read = fingered && thin.due();
+    if (read) await rest();
+    const handPts = !fingered ? [] : read ? thin.keep(await hands(canvas)) : thin.last();
     combine(faces, on, meshed, found, handPts);
     note(performance.now() - t0, ["c", "m", "p", "b", "f"].filter((_, k) => on[k]).join(""));
     return res;
@@ -446,11 +475,16 @@ export async function loadBeside(info, { count = info.beside === 1 ? 1 : 3, scri
   // not for one after the other. The page begins them only while a face is in view (with nobody there a frame is
   // read for faces alone, many times faster than these two models run). What was begun for a frame that then
   // has no face is left to finish and dropped. Given to fill as its fourth argument.
+  // (the hands' answer is kept when it comes, also from a frame that then has no face: it is the newest there is)
+  const thin = carried(info.hands_every);
+  const readHands = canvas => run(canvas, "hands").then(points => thin.keep(points));
   function begin(canvas, want) {
     if (dead) return null;
     const [posed, fingered] = whole(asks(want));
     const kept = p => { p.catch(() => {}); return p; };     // (a failure is fill's to hear, when it awaits this)
-    return { found: posed ? kept(run(canvas, "poses")) : null, handPts: fingered ? kept(run(canvas, "hands")) : null };
+    // `read`: whether this check reads the hands itself (said once a check, here, so fill doesn't ask again)
+    const read = fingered && thin.due();
+    return { found: posed ? kept(run(canvas, "poses")) : null, handPts: read ? kept(readHands(canvas)) : null, read };
   }
   async function fill(res, canvas, want, begun) {
     const faces = res.faces || [];
@@ -461,11 +495,14 @@ export async function loadBeside(info, { count = info.beside === 1 ? 1 : 3, scri
     // (only what a worker needs of a face: where it is, and whether its expression could be read)
     const boxes = faces.map(f => ({ box: f.box, xskip: f.xskip ?? null }));
     const meshed = boxes.some(f => meshAsked(info, f, cues, mesh));
+    // the hands: read for this check (begun with the frame, or now), or the last answer carried (`carried`)
+    const read = fingered && (begun ? !!begun.read : thin.due());
     let meshes, found, handPts;
     try {
       [meshes, found, handPts] = await Promise.all([
         meshed ? run(canvas, "meshes", { faces: boxes, cues, mesh }) : faces.map(() => [null, null]),
-        posed ? begun?.found || run(canvas, "poses") : [], fingered ? begun?.handPts || run(canvas, "hands") : []]);
+        posed ? begun?.found || run(canvas, "poses") : [],
+        !fingered ? [] : read ? begun?.handPts || readHands(canvas) : thin.last()]);
     } catch (e) { fail(String(e.message || e)); throw e; }
     if (!Array.isArray(meshes) || !Array.isArray(found) || !Array.isArray(handPts)) { fail("a worker's answer was not one"); throw new Error(dead); }
     took.n++;

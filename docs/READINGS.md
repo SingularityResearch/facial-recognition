@@ -912,6 +912,10 @@ less about whether they are pleased.
 - **What it is**: the 21 points of each hand (the joints and the tips of the fingers), drawn on the picture while
   **Hand skeleton (fingers)** is on.
 - **Its values**: none. They are drawn only, and nothing of them is kept.
+- **On a phone**: the hands are looked for on every third check of the picture, and the checks between draw the
+  points of the last look, so on a phone a moving hand's points follow it a little late. Looking for hands is the
+  heaviest of a phone's readings, and looked for with every check it held up all the others. A computer looks
+  with every check.
 
 ---
 

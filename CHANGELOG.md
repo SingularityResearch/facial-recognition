@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.9.4 (2026-11-29)
+
+- **Phones keep up better.** With a face in view and every reading on, a phone checks its picture more often and
+  its camera's stream to the other devices stays smooth. On a Pixel 10 Pro XL: from 1.4 to 2.7 checks a second, and
+  the stream from about 16 to 20 frames a second. Two things changed, on phones only:
+  - The models that find and name faces use two of the phone's cores and leave the others to the page's face, body
+    and hand readings. On every core they took what the page needed and were no quicker themselves.
+  - The hands (the finger points) are looked for on every third check, and the checks between show the points of
+    the last look, so a moving hand's points follow it a little late. Looking for hands is the heaviest of a
+    phone's readings. "A hand on the face" is still read with every check.
+- Nothing changes on a computer.
+- To compare on a device: `FACE_THREADS` and `FACE_HANDS_EVERY` (`docs/SETTINGS.md`).
+
 ## 2.9.3 (2026-11-27)
 
 - **The licences are in the app.** **Licences**, beside **Privacy policy** on the Face tracking tab, shows the

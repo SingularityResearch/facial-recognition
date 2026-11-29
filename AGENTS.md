@@ -257,7 +257,14 @@ device's library at the same time: each would send what the other took.
   is the whole runtime again in memory; the Pi's by its own word, `face_core::behind::raspberry_pi`).
   Measured with a face in view and all five on (2026-11-24; checks a second): 4.4 in the page and 10.1
   beside it in Chromium's window on Windows, 9.2 and 19.8 in WebKit's on a Mac; one worker on an iPhone 12
-  Pro Max left the checks where they were and lifted the stream. The answers must stay the same to the last
+  Pro Max left the checks where they were and lifted the stream. On a phone the hands are read on every
+  third check only, and the checks between carry the last answer (`parts.js` `carried`, at the server's word:
+  `hands_every` in what it says, `tracker.rs` `PHONE_HANDS_EVERY`; `FACE_HANDS_EVERY` names another pace, to
+  compare): the hands' model is the heaviest of the three there and every check waited for it (a Pixel 10 Pro
+  XL, 2026-11-28: 1.82 checks a second on every check, 2.67 on every third). Only the finger points are
+  older for it: "a hand on the face" is the body's reading and is made with every check. A worker for each
+  model was tried on that phone as well: the readings took half as long, and the stream fell from 17.5 to 12
+  frames a second, so a phone keeps its one worker. The answers must stay the same to the last
   digit as the page's own run on the same frames (compared in both engines before it went in: do that
   again when the way a frame reaches a worker changes). Where the workers can't be had or one stops, the
   page runs the parts itself from then on (`loadAny`), with a turn of its own loop between two runs
@@ -833,6 +840,12 @@ servers' checks, `app.rs` with `apps/desktop` the app, `tracker.rs` the tracker,
   Also measured, for speed (2026-11-10, Ryzen 7 7840HS + RTX 4060 and Ryzen AI Max+ 395 + Radeon 8060S): `face-core`'s
   `GPU_TOLERANCE`, `DET_PAD` and `DET_SESSIONS`, and `face-import`'s `import_workers`. A GPU path
   must give the same faces as the CPU path: re-run the comparison (regular faces identical) when changing them.
+  And for a phone's speed (2026-11-28, a Pixel 10 Pro XL, an iPhone 12 Pro Max and an iPhone 17 Pro Max):
+  `face-core`'s `PHONE_THREADS` (the models on two threads, since the page's readings need the other cores)
+  and `face-server`'s `PHONE_HANDS_EVERY` (the hands read on every third check). Both are a phone's own flow:
+  nothing changes on a computer, and a test says so for each. A phone is measured in its own app with a
+  made-up face as its camera, the ways taking turns, and at steady heat: the same setting read 3.0 checks a
+  second on a cool Pixel and 1.9 on a warm one.
 - Not yet measured, so evidence only: `expression.js` `H_STAY` (state model) and every `signals.js` constant
   (`TALK_JAW_SD`, pulse, voice). The options that let them change the label (skip while talking, state model)
   stay off by default until a measurement on posed sessions shows they help. Same for the hand-on-face skip.

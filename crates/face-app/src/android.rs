@@ -41,14 +41,17 @@ pub extern "system" fn Java_io_github_singularityresearch_facerecognizer_Native_
         }
     }
     // For measuring on a phone, where a program can't be given an environment from outside: a number in
-    // `<home>/threads.txt` is the thread count a model's run uses (`FACE_THREADS`).
-    let threads =
-        std::fs::read_to_string(home_dir.join("threads.txt")).ok().and_then(|t| t.trim().parse::<usize>().ok());
+    // `<home>/threads.txt` is the thread count a model's run uses in place of the phone's own (`FACE_THREADS`),
+    // and the word "all" there is every core.
+    let threads = std::fs::read_to_string(home_dir.join("threads.txt"))
+        .ok()
+        .map(|t| t.trim().to_string())
+        .filter(|t| t == "all" || t.parse::<usize>().is_ok());
     // SAFETY: set once, before any other thread of the library runs
     unsafe {
         std::env::set_var("FACE_ORT_LIB", runtime.to_string_lossy().as_ref());
         if let Some(n) = threads {
-            std::env::set_var("FACE_THREADS", n.to_string());
+            std::env::set_var("FACE_THREADS", n);
         }
     }
     crate::face_app_start(root.as_ptr(), home.as_ptr(), pages.as_ptr())

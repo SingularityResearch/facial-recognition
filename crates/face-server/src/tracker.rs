@@ -556,7 +556,8 @@ impl Tracker {
         };
         json!({"script": "/mp/parts.js", "base": "/mp", "cues": has("face_landmarker.task"),
                "pose": has("pose_landmarker_lite.task"), "hands": has("hand_landmarker.task"), "delegate": delegate,
-               "costly": costly, "beside": beside})
+               "costly": costly, "beside": beside,
+               "hands_every": hands_every(std::env::var("FACE_HANDS_EVERY").ok().as_deref(), costly)})
     }
 
     /// (see `stream_way` below for how this camera's frames leave the page)
@@ -811,6 +812,30 @@ impl Tracker {
         println!("Tracker page: {plain}");
         true
     }
+}
+
+/// On a phone the hands are read on every this-many-th check, and the checks between carry the last answer
+/// (`pages/parts.js` `carried`): the hands' model is the heaviest of the page's three there, and the three share
+/// one worker, so every check waited for it.
+///
+/// Measured 2026-11-28 on a Pixel 10 Pro XL: its app with a made-up face as its camera, every reading on, the
+/// models on two threads, the paces taking turns at steady heat (checks a second; the page's own work for a
+/// check): 1.82 and 366 ms on every check, 2.45 and 235 ms on every second, 2.67 and 200 ms on every third. The
+/// stream stayed at 19.4 to 19.7 frames a second. Before both of a phone's changes (the models on every core,
+/// the hands on every check) the same run gave 1.44 checks a second and a stream of 15.8. No hand was in that
+/// picture: with one in view the model costs more, and the pace saves more. The iPhones were not measured for
+/// this and take the Pixel's pace. A phone's own flow: a computer reads the hands on every check. Change it
+/// only with that measurement.
+pub const PHONE_HANDS_EVERY: u32 = 3;
+
+/// On which checks the page reads the hands: every one on a computer, every `PHONE_HANDS_EVERY`-th on a phone;
+/// `FACE_HANDS_EVERY` names another count (1 to 10), to compare them on a device.
+fn hands_every(asked: Option<&str>, phone: bool) -> u32 {
+    asked.and_then(|v| v.trim().parse::<u32>().ok()).filter(|n| (1..=10).contains(n)).unwrap_or(if phone {
+        PHONE_HANDS_EVERY
+    } else {
+        1
+    })
 }
 
 /// seconds between two looks at the shared database for the people
@@ -1627,7 +1652,25 @@ impl Service for Tracker {
 
 #[cfg(test)]
 mod tests {
-    use super::rounded;
+    use super::{PHONE_HANDS_EVERY, hands_every, rounded};
+
+    #[test]
+    fn only_a_phone_reads_the_hands_on_fewer_checks() {
+        // a phone's own flow: a computer's page reads the hands on every check, as it always has
+        assert_eq!(hands_every(None, false), 1);
+        assert_eq!(hands_every(None, true), PHONE_HANDS_EVERY);
+        assert!(PHONE_HANDS_EVERY > 1);
+        // FACE_HANDS_EVERY names another count on either, to compare them on a device
+        assert_eq!((hands_every(Some("1"), true), hands_every(Some(" 4 "), false)), (1, 4));
+        // what isn't a count of 1 to 10 is not taken
+        for odd in ["", "0", "11", "-2", "three", "2.5"] {
+            assert_eq!(
+                (hands_every(Some(odd), false), hands_every(Some(odd), true)),
+                (1, PHONE_HANDS_EVERY),
+                "{odd:?}"
+            );
+        }
+    }
 
     #[test]
     fn numbers_are_rounded_a_half_to_the_even_neighbour() {

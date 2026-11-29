@@ -98,7 +98,8 @@ test("in the page, its thread gets a turn between two of the models' runs", () =
   assert.match(fill, /const meshed = await meshes\(canvas, faces, cues, mesh, rest\);/);
   assert.match(own, /if \(asked\) await rest\(\);\s+out\.push\(asked \? await faceMesh\(canvas, f\.box\) : \[null, null\]\);/);
   assert.match(fill, /if \(posed\) await rest\(\);\s+const found = posed \? await poses\(canvas\) : \[\];/);
-  assert.match(fill, /if \(fingered\) await rest\(\);\s+const handPts = fingered \? await hands\(canvas\) : \[\];/);
+  // (the hands only on the checks that read them: `carried`)
+  assert.match(fill, /const read = fingered && thin\.due\(\);\s+if \(read\) await rest\(\);\s+const handPts = !fingered \? \[\] : read \? thin\.keep\(await hands\(canvas\)\) : thin\.last\(\);/);
   // the pause is a message the page sends itself: a hidden page's timers are slowed, and the tracker's page is
   // hidden whenever another tab of the app is shown
   const breathe = own.slice(own.indexOf("  const breathe = "), own.indexOf("  async function fill("));
@@ -226,6 +227,69 @@ test("a phone has one worker for all three models", async () => {
     assert.equal(s.made[0].got.filter(m => m.load).length, 1);
     p.end();
   } finally { done(); }
+});
+
+test("where the server says so the hands are read on every few checks, and the checks between carry the last answer", async () => {
+  const { carried, HANDS_KEPT_MS } = await import("../parts.js");
+  // every third check reads; the two after it carry what that one gave
+  let t = 0;
+  const c = carried(3, () => t), said = [];
+  for (let i = 0; i < 7; i++) { const due = c.due(); if (due) c.keep([[[i, i]]]); said.push([due, c.last()[0][0][0]]); t += 300; }
+  assert.deepEqual(said, [[true, 0], [false, 0], [false, 0], [true, 3], [false, 3], [false, 3], [true, 6]]);
+  // after a pause the last answer is too old to carry: the hands are read anew, whatever the count says
+  t += HANDS_KEPT_MS + 1;
+  assert.equal(c.due(), true);
+  c.keep([]);
+  assert.deepEqual([c.due(), c.last()], [false, []]);
+  // until a reading gave an answer there is none to carry: every check reads (a reading that failed keeps nothing)
+  const none = carried(3, () => 0);
+  assert.deepEqual([none.due(), none.due(), none.keep("not an answer"), none.due(), none.last()], [true, true, "not an answer", true, []]);
+  // a computer reads the hands on every check, and so does whatever isn't a count of 1 to 10
+  for (const every of [1, undefined, null, 0, -3, "x", NaN]) {
+    const each = carried(every, () => 0);
+    each.keep([]);
+    assert.deepEqual([each.every, each.due(), each.due(), each.due()], [1, true, true, true], String(every));
+  }
+  assert.deepEqual([carried(2.9).every, carried("4").every, carried(1000).every], [2, 4, 10]);
+});
+
+test("a phone's hands are asked of the worker on every third check, begun with the frame or not, and carried between", async () => {
+  const { loadBeside } = await import("../parts.js");
+  const done = browser(), hands = OUT.hands;
+  try {
+    // a hand at the face, a different one each time the model is asked (its wrist first: 21 points)
+    let asked = 0;
+    OUT.hands = () => { asked++; return [Array.from({ length: 21 }, () => [130 + asked, 110])]; };
+    const s = standIn();
+    const p = await loadBeside({ ...INFO, beside: 1, hands_every: 3 }, { make: url => new s.W(url) });
+    const canvas = { width: 640, height: 360 }, count = kind => s.made.reduce((n, w) => n + w.got.filter(m => m.run === kind).length, 0);
+    const seen = [];
+    for (let i = 0; i < 6; i++) seen.push((await p.fill(answer(), canvas, all())).faces[0].hands[0][0][0]);
+    // the face and the body on every check, the hands on the first and the fourth; the checks between show the
+    // hand of the reading before them
+    assert.deepEqual([count("meshes"), count("poses"), count("hands")], [6, 6, 2]);
+    assert.deepEqual(seen, [131, 131, 131, 132, 132, 132]);
+    // begun with the frame: the count goes on (the seventh check reads), and only a check that reads begins
+    const reads = [];
+    for (let i = 0; i < 3; i++) {
+      const begun = p.begin(canvas, all());
+      reads.push([begun.read, begun.handPts === null]);
+      seen.push((await p.fill(answer(), canvas, all(), begun)).faces[0].hands[0][0][0]);
+    }
+    assert.deepEqual(reads, [[true, false], [false, true], [false, true]]);
+    assert.deepEqual([count("hands"), seen.slice(6)], [3, [133, 133, 133]]);
+    // begun for a frame that then has no face: its answer is still the newest, and is the one carried
+    const dropped = p.begin(canvas, all());
+    assert.equal(dropped.read, true);
+    assert.deepEqual(await p.fill({ faces: [] }, canvas, all(), dropped), { faces: [] });
+    await dropped.handPts;
+    assert.equal((await p.fill(answer(), canvas, all())).faces[0].hands[0][0][0], 134);
+    assert.equal(count("hands"), 4);
+    // a check that doesn't ask for the hands reads none and has none, and is not counted
+    assert.equal((await p.fill(answer(), canvas, new URLSearchParams({ c: "1" }))).faces[0].hands, null);
+    assert.equal(count("hands"), 4);
+    p.end();
+  } finally { OUT.hands = hands; done(); }
 });
 
 test("where the workers can't, or one stops, the parts run in the page itself and a check still gets its answer", async () => {
