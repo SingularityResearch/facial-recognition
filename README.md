@@ -125,7 +125,7 @@ project's own. To our knowledge no other system puts these together, and we rega
 
 ## Install
 
-Download the file for your computer from the [latest release](../../releases/latest):
+Download the file for your computer from the [latest release](https://github.com/SingularityResearch/facial-recognition/releases/latest):
 
 | Computer | File |
 |---|---|
